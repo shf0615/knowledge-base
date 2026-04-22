@@ -50,6 +50,53 @@ async def create_project(
     return project
 
 
+@router.put("/{project_id}", response_model=ProjectResponse)
+async def update_project(
+    project_id: int,
+    req: ProjectCreate,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_role("superadmin", "project_admin")),
+):
+    """编辑项目"""
+    result = await db.execute(select(Project).where(Project.id == project_id))
+    project = result.scalar_one_or_none()
+    if not project:
+        raise HTTPException(status_code=404, detail="项目不存在")
+
+    # 检查名称是否与其他项目重复
+    if req.name != project.name:
+        dup = await db.execute(select(Project).where(Project.name == req.name))
+        if dup.scalar_one_or_none():
+            raise HTTPException(status_code=400, detail="项目名已存在")
+
+    project.name = req.name
+    project.description = req.description
+    await db.flush()
+    await db.refresh(project)
+    return project
+
+
+@router.delete("/{project_id}")
+async def delete_project(
+    project_id: int,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_role("superadmin", "project_admin")),
+):
+    """删除项目"""
+    result = await db.execute(select(Project).where(Project.id == project_id))
+    project = result.scalar_one_or_none()
+    if not project:
+        raise HTTPException(status_code=404, detail="项目不存在")
+
+    # 删除关联的用户-项目关系
+    user_projects = await db.execute(select(UserProject).where(UserProject.project_id == project_id))
+    for up in user_projects.scalars().all():
+        await db.delete(up)
+
+    await db.delete(project)
+    return {"message": "删除成功"}
+
+
 @router.post("/assign")
 async def assign_user_to_project(
     req: UserProjectAssign,
